@@ -48,6 +48,9 @@ def driver():
 
     
 
+    # No esperar a que terminen de cargar anuncios y trackers: alcanza con el DOM listo
+    options.page_load_strategy = "eager"
+
     driver = webdriver.Chrome(options=options)
 
     # Si una página no termina de cargar en 60 s, el test falla en vez de colgarse
