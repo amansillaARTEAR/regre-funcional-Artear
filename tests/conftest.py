@@ -50,6 +50,9 @@ def driver():
 
     driver = webdriver.Chrome(options=options)
 
+    # Si una página no termina de cargar en 60 s, el test falla en vez de colgarse
+    driver.set_page_load_timeout(60)
+
     
 
     # --- 3. VELOCIDAD (Bloqueo de recursos pesados) ---
