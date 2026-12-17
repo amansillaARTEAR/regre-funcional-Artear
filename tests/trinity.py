@@ -9,12 +9,23 @@ from selenium.webdriver.support import expected_conditions as EC
 @allure.story("Validación de Controles Trinity")
 def test_trinity_audio_player_full_suite(driver):
     driver.set_page_load_timeout(60)
-    url_nota = "https://tn.com.ar/politica/2026/01/26/milei-viaja-a-mar-del-plata-para-reactivar-su-agenda-partidaria-y-busca-retener-el-apoyo-en-distritos-clave/"
     wait = WebDriverWait(driver, 40)
-    
-    # 1. NAVEGACIÓN (Sin captura)
+
+    # 1. NAVEGACIÓN: tomamos una nota del día desde la home (las notas viejas pierden el player)
     with allure.step("1. Navegación y limpieza"):
-        driver.get(url_nota)
+        driver.get("https://tn.com.ar/")
+        notas = driver.execute_script("""
+            return [...new Set([...document.querySelectorAll('#fusion-app main a[href*="/20"]')]
+                .map(a => a.href).filter(h => !h.includes('/videos/')))].slice(0, 5);
+        """)
+        assert notas, "No se encontraron notas en la home"
+        for url_nota in notas:
+            driver.get(url_nota)
+            if driver.find_elements(By.CSS_SELECTOR, ".trinity__audio-wrapper .trinity-container"):
+                break
+        else:
+            pytest.fail("Ninguna de las primeras notas de la home tiene el player de Trinity")
+        allure.attach(url_nota, name="Nota_usada", attachment_type=allure.attachment_type.TEXT)
         try:
             btn_aceptar = WebDriverWait(driver, 15).until(
                 EC.element_to_be_clickable((By.XPATH, "//button[contains(text(),'ACEPTAR')]")))
@@ -22,10 +33,21 @@ def test_trinity_audio_player_full_suite(driver):
         except:
             pass
 
-    # 2. ENTRADA AL IFRAME (Sin captura)
+    # 2. ENTRADA AL IFRAME: el botón de Trinity queda con la clase "disabled" hasta que el player carga
     with allure.step("2. Entrada al Iframe"):
-        xpath_iframe = '//trinity-player-icon-player-layout-wrapper/div/iframe'
-        trinity_frame = wait.until(EC.presence_of_element_located((By.XPATH, xpath_iframe)))
+        wrapper = driver.find_element(By.CSS_SELECTOR, ".trinity__audio-wrapper")
+        driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", wrapper)
+        try:
+            boton = wait.until(lambda d: (d.find_elements(
+                By.CSS_SELECTOR, ".trinity-tts-icon-player-button-wrapper:not(.disabled)") or [False])[0])
+        except Exception:
+            allure.attach(driver.get_screenshot_as_png(), name="Trinity_Deshabilitado",
+                          attachment_type=allure.attachment_type.PNG)
+            pytest.fail("El player de Trinity no se habilitó en 40 s (el botón sigue con la clase 'disabled')")
+        driver.execute_script("arguments[0].click();", boton)
+        trinity_frame = wait.until(lambda d: ([f for f in d.find_elements(By.TAG_NAME, "iframe")
+                                               if "trinity" in ((f.get_attribute("src") or "") + (f.get_attribute("id") or "")).lower()]
+                                              or [False])[0])
         driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", trinity_frame)
         driver.switch_to.frame(trinity_frame)
 
