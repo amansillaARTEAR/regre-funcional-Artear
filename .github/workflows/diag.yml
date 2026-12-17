@@ -11,4 +11,4 @@ jobs:
         with:
           python-version: '3.10'
       - run: pip install selenium
-      - run: python diag/dom_dump.py
+      - run: pip install pytest && pytest tests/diag_dump.py -s -p no:cacheprovider
