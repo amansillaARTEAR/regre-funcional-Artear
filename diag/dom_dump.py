@@ -1,6 +1,7 @@
-# Diagnóstico temporal: imprime la estructura del DOM de tn.com.ar para actualizar selectores
+# Diagnóstico temporal (2): DOM del player de Shorts/Videolab tras abrirlo, y del player de Trinity
 import time, json
 from selenium import webdriver
+from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.options import Options
 
 o = Options()
@@ -9,42 +10,63 @@ o.add_argument("--window-size=1920,1080")
 o.page_load_strategy = "eager"
 d = webdriver.Chrome(options=o); d.set_page_load_timeout(60)
 js = d.execute_script
+CLEAN = r"""return (arguments[0]||document.body).outerHTML.replace(/<svg[\s\S]*?<\/svg>/g,'<svg/>').replace(/<img[^>]*>/g,'<img/>').replace(/<source[^>]*>/g,'').replace(/<path[^>]*>/g,'').slice(0, arguments[1]||8000)"""
+CONTROLS = r"""const root=arguments[0]||document;return [...root.querySelectorAll('button, a[href], [role=button], video, iframe')].filter(e=>e.offsetParent!==null||e.tagName==='VIDEO').slice(0,60).map(e=>e.tagName+' class='+e.className.toString().slice(0,80)+' aria='+(e.getAttribute('aria-label')||'')+' testid='+(e.getAttribute('data-testid')||'')+' title='+(e.getAttribute('title')||'')+' text='+(e.innerText||'').trim().slice(0,40)+' href='+(e.getAttribute('href')||'').slice(0,80))"""
 
-def scroll_all():
-    y, h = 0, js("return document.body.scrollHeight")
-    while y < h:
-        y += 700; js("window.scrollTo(0, arguments[0])", y); time.sleep(0.6)
-        h = js("return document.body.scrollHeight")
-    js("window.scrollTo(0,0)"); time.sleep(1)
+def snapshot_body():
+    return js("return [...document.body.querySelectorAll('*')].length")
 
-print("#### HOME")
-d.get("https://tn.com.ar/"); time.sleep(8); scroll_all()
-print(json.dumps(js("""
-const out={};
-const app=document.querySelector('#fusion-app'); const main=document.querySelector('#fusion-app main');
-out.fusionChildren=[...app.children].map((e,i)=>(i+1)+':'+e.tagName+'.'+e.className.toString().slice(0,80));
-out.mainChildren = main ? [...main.children].map((e,i)=>(i+1)+':'+e.tagName+'.'+e.className.toString().slice(0,120)) : [];
-out.classHits={};
-for (const k of ['videolab','short','aspect_ratio__container','trinity']) {
-  out.classHits[k]=[...document.querySelectorAll('[class*="'+k+'"]')].slice(0,12).map(e=>e.tagName+'.'+e.className.toString().slice(0,150));
-}
-return out;
-"""), indent=1, ensure_ascii=False))
-for k in ["videolab", "short"]:
-    html = js("""const e=[...document.querySelectorAll('#fusion-app main > *')].find(x=>x.className.toString().toLowerCase().includes(arguments[0])||x.querySelector('[class*="'+arguments[0]+'"]'));
-    return e? e.outerHTML.replace(/<svg[\\s\\S]*?<\\/svg>/g,'<svg/>').replace(/<img[^>]*>/g,'<img/>').slice(0,6000):null""", k)
-    print("#### BRICK", k); print(html)
+def open_card(container_css, label):
+    print("########", label)
+    d.get("https://tn.com.ar/"); time.sleep(8)
+    for y in range(0, 15000, 800):
+        js("window.scrollTo(0, arguments[0])", y); time.sleep(0.3)
+        if js("return !!document.querySelector(arguments[0])", container_css): break
+    card = d.find_element(By.CSS_SELECTOR, container_css + " a.shortsList__card")
+    js("arguments[0].scrollIntoView({block:'center'})", card); time.sleep(2)
+    before = set(js("return [...document.body.children].map((e,i)=>i+':'+e.tagName+'.'+e.className)"))
+    url0 = d.current_url
+    js("arguments[0].click()", card); time.sleep(6)
+    print("URL antes/después:", url0, "->", d.current_url, "| ventanas:", len(d.window_handles))
+    after = js("return [...document.body.children].map((e,i)=>i+':'+e.tagName+'.'+e.className)")
+    print("BODY CHILDREN NUEVOS:", [a for a in after if a not in before])
+    modal = js("""return document.querySelector('[class*="modal"][class*="open"], [class*="player"][class*="open"], [role=dialog], [class*="shorts-player"], [class*="shortsPlayer"], [class*="ShortsPlayer"], [class*="fullscreen"], [class*="overlay"]:not(.custom-overlay)')""")
+    print("MODAL candidato:", js("return arguments[0]? arguments[0].tagName+'.'+arguments[0].className:null", modal))
+    print("CONTROLES VISIBLES:"); print("\n".join(js(CONTROLS, modal)))
+    print("HTML MODAL:"); print(js(CLEAN, modal, 10000) if modal else "(sin modal)")
+    vids = js("return [...document.querySelectorAll('video')].map(v=>({cls:v.className,paused:v.paused,muted:v.muted,parent:v.parentElement.className.toString().slice(0,80)}))")
+    print("VIDEOS:", json.dumps(vids))
 
-links = js("""return [...new Set([...document.querySelectorAll('#fusion-app main a[href*="/20"]')].map(a=>a.href))].slice(0,15)""")
-print("#### LINKS"); print("\n".join(links))
-for u in ["https://tn.com.ar/politica/2026/01/26/milei-viaja-a-mar-del-plata-para-reactivar-su-agenda-partidaria-y-busca-retener-el-apoyo-en-distritos-clave/"] + links[:6]:
+try: open_card(".brick-shorts", "SHORTS")
+except Exception as e: print("ERR SHORTS", str(e)[:300])
+try: open_card(".videolab", "VIDEOLAB")
+except Exception as e: print("ERR VIDEOLAB", str(e)[:300])
+
+print("######## TRINITY")
+d.get("https://tn.com.ar/"); time.sleep(6)
+links = js("""return [...new Set([...document.querySelectorAll('#fusion-app main a[href*="/2026/"]')].map(a=>a.href))].slice(0,5)""")
+for u in links[:3]:
     try:
-        d.get(u); time.sleep(10); js("window.scrollTo(0,900)"); time.sleep(4)
-        info = js("""return {title:document.title.slice(0,80),
-          trinityTags:[...new Set([...document.querySelectorAll('*')].map(e=>e.tagName.toLowerCase()).filter(t=>t.includes('trinity')))],
-          iframes:[...document.querySelectorAll('iframe')].map(f=>(f.src||'').slice(0,100)).filter(s=>s.includes('trinity')),
-          wrapper:(document.querySelector('[class*="trinity"], trinity-player-icon-player-layout-wrapper')||{}).outerHTML?.slice(0,800)}""")
-        print("#### ARTICLE", u); print(json.dumps(info, ensure_ascii=False))
+        d.get(u); time.sleep(5)
+        w = d.find_elements(By.CSS_SELECTOR, ".trinity__audio-wrapper")
+        if not w: print("sin wrapper", u); continue
+        js("arguments[0].scrollIntoView({block:'center'})", w[0]); time.sleep(15)
+        print("URL", u)
+        print("WRAPPER 15s:", js(CLEAN, w[0], 3000))
+        print("IFRAMES:", js("return [...document.querySelectorAll('iframe')].map(f=>(f.id||'')+' '+(f.className||'')+' '+(f.src||'').slice(0,90)+' parent='+f.parentElement.tagName+'.'+f.parentElement.className.toString().slice(0,60))"))
+        print("TAGS trinity:", js("return [...new Set([...document.querySelectorAll('*')].map(e=>e.tagName.toLowerCase()).filter(t=>t.includes('trinity')))]"))
+        btn = d.find_elements(By.CSS_SELECTOR, ".trinity-tts-icon-player-button-wrapper, .trinity-container .custom-overlay")
+        if btn:
+            js("arguments[0].click()", btn[0]); time.sleep(8)
+            print("WRAPPER tras click:", js(CLEAN, w[0], 3000))
+            print("IFRAMES tras click:", js("return [...document.querySelectorAll('iframe')].map(f=>(f.id||'')+' '+(f.className||'')+' '+(f.src||'').slice(0,90))"))
+        fr = [f for f in d.find_elements(By.TAG_NAME, "iframe") if "trinity" in (f.get_attribute("src") or "")]
+        if fr:
+            d.switch_to.frame(fr[0]); time.sleep(2)
+            print("DENTRO IFRAME controles:"); print("\n".join(js(CONTROLS, None)))
+            print("DENTRO IFRAME html:", js(CLEAN, None, 5000))
+            d.switch_to.default_content()
+        break
     except Exception as e:
-        print("#### ARTICLE ERR", u, str(e)[:200])
+        print("ERR TRINITY", u, str(e)[:300]); d.switch_to.default_content()
 d.quit()
