@@ -11,4 +11,4 @@ jobs:
         with:
           python-version: '3.10'
       - run: pip install selenium
-      - run: python diag/inspect.py
+      - run: python diag/dom_dump.py
