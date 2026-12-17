@@ -1,4 +1,4 @@
-# Diagnóstico temporal (2): DOM del player de Shorts/Videolab tras abrirlo, y del player de Trinity
+# Diagnóstico temporal (3): player de shorts/videolab y Trinity
 import time, json
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -8,13 +8,11 @@ o = Options()
 o.add_argument("--headless=new"); o.add_argument("--no-sandbox"); o.add_argument("--disable-dev-shm-usage")
 o.add_argument("--window-size=1920,1080")
 o.page_load_strategy = "eager"
+o.set_capability("goog:loggingPrefs", {"performance": "ALL"})
 d = webdriver.Chrome(options=o); d.set_page_load_timeout(60)
 js = d.execute_script
-CLEAN = r"""return (arguments[0]||document.body).outerHTML.replace(/<svg[\s\S]*?<\/svg>/g,'<svg/>').replace(/<img[^>]*>/g,'<img/>').replace(/<source[^>]*>/g,'').replace(/<path[^>]*>/g,'').slice(0, arguments[1]||8000)"""
-CONTROLS = r"""const root=arguments[0]||document;return [...root.querySelectorAll('button, a[href], [role=button], video, iframe')].filter(e=>e.offsetParent!==null||e.tagName==='VIDEO').slice(0,60).map(e=>e.tagName+' class='+e.className.toString().slice(0,80)+' aria='+(e.getAttribute('aria-label')||'')+' testid='+(e.getAttribute('data-testid')||'')+' title='+(e.getAttribute('title')||'')+' text='+(e.innerText||'').trim().slice(0,40)+' href='+(e.getAttribute('href')||'').slice(0,80))"""
-
-def snapshot_body():
-    return js("return [...document.body.querySelectorAll('*')].length")
+CLEAN = r"""return arguments[0].outerHTML.replace(/<svg[\s\S]*?<\/svg>/g,'<svg/>').replace(/<img[^>]*>/g,'<img/>').replace(/<source[^>]*>/g,'').replace(/ style="[^"]*"/g,'').slice(0, arguments[1])"""
+BTNS = r"""return [...arguments[0].querySelectorAll('button, a[href]')].map(e=>e.tagName+' vis='+(e.offsetParent!==null)+' class='+e.className.toString()+' aria='+(e.getAttribute('aria-label')||'')+' text='+(e.innerText||'').trim().slice(0,40)+' href='+(e.getAttribute('href')||'').slice(0,80))"""
 
 def open_card(container_css, label):
     print("########", label)
@@ -24,49 +22,48 @@ def open_card(container_css, label):
         if js("return !!document.querySelector(arguments[0])", container_css): break
     card = d.find_element(By.CSS_SELECTOR, container_css + " a.shortsList__card")
     js("arguments[0].scrollIntoView({block:'center'})", card); time.sleep(2)
-    before = set(js("return [...document.body.children].map((e,i)=>i+':'+e.tagName+'.'+e.className)"))
-    url0 = d.current_url
     js("arguments[0].click()", card); time.sleep(6)
-    print("URL antes/después:", url0, "->", d.current_url, "| ventanas:", len(d.window_handles))
-    after = js("return [...document.body.children].map((e,i)=>i+':'+e.tagName+'.'+e.className)")
-    print("BODY CHILDREN NUEVOS:", [a for a in after if a not in before])
-    modal = js("""return document.querySelector('[class*="modal"][class*="open"], [class*="player"][class*="open"], [role=dialog], [class*="shorts-player"], [class*="shortsPlayer"], [class*="ShortsPlayer"], [class*="fullscreen"], [class*="overlay"]:not(.custom-overlay)')""")
-    print("MODAL candidato:", js("return arguments[0]? arguments[0].tagName+'.'+arguments[0].className:null", modal))
-    print("CONTROLES VISIBLES:"); print("\n".join(js(CONTROLS, modal)))
-    print("HTML MODAL:"); print(js(CLEAN, modal, 10000) if modal else "(sin modal)")
-    vids = js("return [...document.querySelectorAll('video')].map(v=>({cls:v.className,paused:v.paused,muted:v.muted,parent:v.parentElement.className.toString().slice(0,80)}))")
-    print("VIDEOS:", json.dumps(vids))
+    print("body class:", js("return document.body.className"))
+    pl = js("return [...document.querySelectorAll('[class*=\"shorts-player\"], [class*=\"videolab-overlay\"], [class*=\"overlay\"]')].filter(e=>e!==document.body).map(e=>e.tagName+'.'+e.className.toString().slice(0,120)).slice(0,20)")
+    print("CANDIDATOS:", json.dumps(pl, ensure_ascii=False))
+    root = js("const c=document.querySelector('.shorts-player__close'); if(!c) return null; let e=c; for(let i=0;i<8&&e.parentElement;i++){ if(e.parentElement.querySelector('.next--button')&&e.parentElement.querySelector('.share-button')&&e.parentElement.querySelector('.shorts-player__close')) {e=e.parentElement; } else { e=e.parentElement; } if(/overlay|modal|player/.test(e.className)) return e;} return e;")
+    if not root:
+        print("NO SE ABRIÓ EL PLAYER"); return
+    print("ROOT:", js("return arguments[0].tagName+'.'+arguments[0].className", root))
+    print("BOTONES:"); print("\n".join(js(BTNS, root)))
+    print("HTML:"); print(js(CLEAN, root, 7000))
+    sb = root.find_elements(By.CSS_SELECTOR, ".share-button")
+    vis = [b for b in sb if b.is_displayed()]
+    if vis:
+        js("arguments[0].click()", vis[0]); time.sleep(2)
+        print("BOTONES TRAS SHARE:"); print("\n".join([b for b in js(BTNS, root) if 'vis=true' in b]))
 
-try: open_card(".brick-shorts", "SHORTS")
-except Exception as e: print("ERR SHORTS", str(e)[:300])
-try: open_card(".videolab", "VIDEOLAB")
-except Exception as e: print("ERR VIDEOLAB", str(e)[:300])
+for css, lab in [(".brick-shorts", "SHORTS"), (".videolab", "VIDEOLAB")]:
+    try: open_card(css, lab)
+    except Exception as e: print("ERR", lab, str(e)[:300])
 
 print("######## TRINITY")
 d.get("https://tn.com.ar/"); time.sleep(6)
-links = js("""return [...new Set([...document.querySelectorAll('#fusion-app main a[href*="/2026/"]')].map(a=>a.href))].slice(0,5)""")
-for u in links[:3]:
-    try:
-        d.get(u); time.sleep(5)
-        w = d.find_elements(By.CSS_SELECTOR, ".trinity__audio-wrapper")
-        if not w: print("sin wrapper", u); continue
-        js("arguments[0].scrollIntoView({block:'center'})", w[0]); time.sleep(15)
-        print("URL", u)
-        print("WRAPPER 15s:", js(CLEAN, w[0], 3000))
-        print("IFRAMES:", js("return [...document.querySelectorAll('iframe')].map(f=>(f.id||'')+' '+(f.className||'')+' '+(f.src||'').slice(0,90)+' parent='+f.parentElement.tagName+'.'+f.parentElement.className.toString().slice(0,60))"))
-        print("TAGS trinity:", js("return [...new Set([...document.querySelectorAll('*')].map(e=>e.tagName.toLowerCase()).filter(t=>t.includes('trinity')))]"))
-        btn = d.find_elements(By.CSS_SELECTOR, ".trinity-tts-icon-player-button-wrapper, .trinity-container .custom-overlay")
-        if btn:
-            js("arguments[0].click()", btn[0]); time.sleep(8)
-            print("WRAPPER tras click:", js(CLEAN, w[0], 3000))
-            print("IFRAMES tras click:", js("return [...document.querySelectorAll('iframe')].map(f=>(f.id||'')+' '+(f.className||'')+' '+(f.src||'').slice(0,90))"))
-        fr = [f for f in d.find_elements(By.TAG_NAME, "iframe") if "trinity" in (f.get_attribute("src") or "")]
-        if fr:
-            d.switch_to.frame(fr[0]); time.sleep(2)
-            print("DENTRO IFRAME controles:"); print("\n".join(js(CONTROLS, None)))
-            print("DENTRO IFRAME html:", js(CLEAN, None, 5000))
-            d.switch_to.default_content()
-        break
-    except Exception as e:
-        print("ERR TRINITY", u, str(e)[:300]); d.switch_to.default_content()
+links = js("""return [...new Set([...document.querySelectorAll('#fusion-app main a[href*="/2026/"]')].map(a=>a.href))].filter(h=>!h.includes('/videos/')).slice(0,3)""")
+u = links[0]
+d.get_log("performance")
+d.get(u); time.sleep(5)
+w = d.find_element(By.CSS_SELECTOR, ".trinity__audio-wrapper")
+js("arguments[0].scrollIntoView({block:'center'})", w)
+for t in (10, 20, 30):
+    time.sleep(10)
+    print(f"WRAPPER {t}s:", js(CLEAN, w, 600)[-400:])
+    print("  disabled?", js("return !!document.querySelector('.trinity-tts-icon-player-button-wrapper.disabled')"),
+          "| iframes trinity:", js("return [...document.querySelectorAll('iframe')].filter(f=>/trinity/i.test(f.src+f.id+f.className+f.name)).length"),
+          "| shadow hosts:", js("return [...document.querySelectorAll('*')].filter(e=>e.shadowRoot).map(e=>e.tagName).slice(0,10)"))
+reqs = []
+for l in d.get_log("performance"):
+    m = json.loads(l["message"])["message"]
+    if m["method"] in ("Network.responseReceived",):
+        r = m["params"]["response"]
+        if "trinity" in r["url"]: reqs.append(f'{r["status"]} {r["url"][:120]}')
+    if m["method"] == "Network.loadingFailed" and "trinity" in json.dumps(m["params"]):
+        reqs.append("FAILED " + json.dumps(m["params"])[:200])
+print("REQUESTS trinity:"); print("\n".join(reqs[:30]))
+print("console:", [l["message"][:200] for l in d.get_log("browser") if "rinity" in l["message"]][:10])
 d.quit()
